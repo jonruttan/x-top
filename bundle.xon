@@ -8,6 +8,6 @@
 ; ambient: the machine's records (Host), the terminal and the screen.
 (dialect he)
 
-(requires-release "v0.60.0")
+(requires-release "v0.68.0")
 
 (entry run)
