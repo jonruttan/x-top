@@ -20,11 +20,19 @@
 ; the function keys, or the text being typed for a search or a filter.
 ; The kill list takes the table's left side while it is open, and the
 ; help the whole screen.
+;
+; The bars are tui's Meter gauges, the table a plain Grid and the keys a
+; Bar strip, each drawn as a tile.
 
 (module top/view)
 
 (import x/tui/screen Screen screen-put! screen-fill!)
 (import x/tui/style Style)
+(import tui/tile Tile)
+(import tui/meter Meter)
+(import tui/grid Grid)
+(import tui/bar Bar)
+(import tui/look Look)
 (import top/format fmt-right fmt-left fmt-cut fmt-percent fmt-size fmt-meter-size fmt-time fmt-uptime fmt-hundredths)
 (import top/model sample-at sample-cpu sample-cpus sample-memory sample-load sample-tasks sample-boot
   row-pid row-user row-pri row-nice row-virt row-res row-state row-cpu row-mem row-time row-threads row-kernel?)
@@ -39,7 +47,6 @@
 (def %PLAIN 0)
 (def %LABEL (%style () 6 ()))           ; a meter's name, cyan
 (def %BRACKET (%style (list (lit bold)) () ()))
-(def %SHADOW (%style (list (lit bold)) 0 ()))   ; a meter's text on no bar
 (def %VALUE (%style (list (lit bold)) 6 ()))    ; the task counts and the rest
 (def %BLUE (%style () 4 ()))
 (def %GREEN (%style () 2 ()))
@@ -64,42 +71,27 @@
       (screen-put! screen row col (first (first runs)) (rest (first runs)))
       (self screen row (+ col (Str8 length (first (first runs)))) (rest runs)))))
 
+; SEGMENTS (TENTHS . STYLE) of a thousand as (CELLS STYLE) parts of INNER
+; cells, each rounded down on its own as htop rounds a bar's parts.
+(def %parts
+  (fn (_ segments inner)
+    (def go
+      (fn (self segs from)
+        (if (null? segs) ()
+          (let ((to (+ from (/ (* (first (first segs)) inner) 1000))))
+            (def end (if (> to inner) inner (if (< to from) from to)))
+            (pair (list (- end from) (rest (first segs))) (self (rest segs) end))))))
+    (go segments 0)))
+
 ; A bar W cells wide at ROW and COL: LABEL in three cells, then the bar
-; in brackets, its SEGMENTS (TENTHS . STYLE) of a thousand filled with |
-; from the left and TEXT on its right end.
+; in brackets, its SEGMENTS filled with | from the left and TEXT over its
+; right end.
 (def %bar!
   (fn (_ screen row col w label segments text)
     (def inner (- w 5))
     (when (> inner 0)
-      (screen-put! screen row col (fmt-right 3 label) %LABEL)
-      (screen-put! screen row (+ col 3) "[" %BRACKET)
-      (screen-put! screen row (+ col 4 inner) "]" %BRACKET)
-      (def t (fmt-cut inner text))
-      (def text-at (- inner (Str8 length t)))
-      ; each cell's style: the segment it falls in, or none
-      (def cells
-        (fn (self segs from i acc)
-          (if (null? segs) (List reverse acc)
-            (let ((to (+ from (/ (* (first (first segs)) inner) 1000))))
-              (def end (if (> to inner) inner to))
-              (self (rest segs) end i (if (> end from) (pair (list from end (rest (first segs))) acc) acc))))))
-      (def spans (cells segments 0 0 ()))
-      (def filled (if (null? spans) 0 (first (rest (List last spans)))))
-      ; bars, then the text over them: where a bar runs under the text the
-      ; text takes the bar's colour, elsewhere the shadow
-      (List for-each
-        (fn (_ s)
-          (def from (first s))
-          (def end (first (rest s)))
-          (def bar-end (if (< end text-at) end text-at))
-          (when (> bar-end from) (screen-put! screen row (+ col 4 from) (Str8 repeat (- bar-end from) "|") (first (rest (rest s)))))
-          (when (> end text-at)
-            (let ((a (if (> from text-at) from text-at)))
-              (screen-put! screen row (+ col 4 a) (Str8 sub (- a text-at) (- end a) t) (first (rest (rest s)))))))
-        spans)
-      (when (< filled inner)
-        (let ((a (if (> filled text-at) filled text-at)))
-          (when (< a inner) (screen-put! screen row (+ col 4 a) (Str8 sub (- a text-at) (- inner a) t) %SHADOW)))))))
+      (Tile draw (Meter gauge w (list (list (fmt-right 3 label) %LABEL)) inner (%parts segments inner) text (lit ascii) %BRACKET)
+        screen row col))))
 
 (def %z (fn (_ n) (if (null? n) 0 n)))
 (def %d (fn (_ k now was) (let ((v (- (%z (Assoc get k now)) (%z (Assoc get k was))))) (if (< v 0) 0 v))))
@@ -225,57 +217,52 @@
       ((eq? name (lit time)) (if (null? (row-time r)) "-" (fmt-time (row-time r))))
       (#t ""))))
 
-(def %fit (fn (_ c s) (if (column-right? c) (fmt-right (column-width c) s) (fmt-left (column-width c) s))))
+; The table's look: the titles black on green, the sort column's and the
+; selected row black on cyan, a cell too long cut with no mark.
+(def %look
+  (Look with (Look with (Look with (Look with (Look default) (lit header) %TITLE) (lit header-mark) %SORTED)
+                        (lit selected) %SELECTED)
+             (lit ellipsis) ""))
 
-(def %titles!
-  (fn (_ st screen row cols)
-    (screen-fill! screen row 0 cols %TITLE)
-    (def go
-      (fn (self cs col)
-        (unless (null? cs)
-          (let ((c (first cs)))
-            (def text (if (= (column-width c) 0) (column-title c) (%fit c (column-title c))))
-            (screen-put! screen row col text (if (eq? (column-name c) (state-sort st)) %SORTED %TITLE))
-            (self (rest cs) (+ col (+ (Str8 length text) 1)))))))
-    (go columns 0)))
+; The columns as a plain grid's: each its width, the command's what is left.
+(def %grid-columns
+  (List map (fn (_ c) (list (column-title c) (if (= (column-width c) 0) () (column-width c))
+                            (if (column-right? c) (lit right) (lit left))))
+    columns))
 
-(def %row!
-  (fn (_ st screen row cols e selected?)
+; A shown (ROW . PREFIX)'s cells: the tree prefix cyan before the command,
+; a running state bold green and a waiting one bold red.
+(def %cells
+  (fn (_ st e)
     (def r (first e))
-    (when selected? (screen-fill! screen row 0 cols %SELECTED))
-    (def style (fn (_ s) (if selected? %SELECTED s)))
-    (def go
-      (fn (self cs col)
-        (unless (null? cs)
-          (let ((c (first cs)))
-            (if (= (column-width c) 0)
-              (do (screen-put! screen row col (rest e) (style %TREE))
-                  (screen-put! screen row (+ col (Str8 length (rest e))) (state-command st r) (style %PLAIN)))
-              (let ((text (%fit c (%cell c r))))
-                (screen-put! screen row col text
-                  (style (if (eq? (column-name c) (lit state))
-                           (match ((not (str? (row-state r))) %PLAIN) ((str=? (row-state r) "R") %RUNNING)
-                                  ((str=? (row-state r) "D") %WAITING) (#t %PLAIN))
-                           %PLAIN)))
-                (self (rest cs) (+ col (+ (Str8 length text) 1)))))))))
-    (go columns 0)))
+    (List map
+      (fn (_ c)
+        (match
+          ((= (column-width c) 0)
+            (List filter (fn (_ run) (not (Str8 empty? (first run))))
+              (list (list (rest e) %TREE) (list (state-command st r) %PLAIN))))
+          ((eq? (column-name c) (lit state))
+            (list (list (%cell c r)
+                        (match ((not (str? (row-state r))) %PLAIN) ((str=? (row-state r) "R") %RUNNING)
+                               ((str=? (row-state r) "D") %WAITING) (#t %PLAIN)))))
+          (#t (%cell c r))))
+      columns)))
 
+; The titles at ROW, then ROWS rows from the first shown, the selected one
+; under the cursor.
 (def %table!
-  (fn (_ st screen from rows cols)
-    (def shown (List drop (state-top st) (state-shown st)))
-    (def go
-      (fn (self l i)
-        (when (< i rows)
-          (unless (null? l)
-            (%row! st screen (+ from i) cols (first l) (= (+ (state-top st) i) (state-at st)))
-            (self (rest l) (+ i 1))))))
-    (go shown 0)))
+  (fn (_ st screen row rows cols)
+    (def g (Grid plain %grid-columns
+             (List map (fn (_ e) (%cells st e)) (List take rows (List drop (state-top st) (state-shown st)))) #t))
+    (Grid mark! g (List index-of (state-sort st) (List map column-name columns)))
+    (Grid go! g (- (state-at st) (state-top st)) (+ rows 1))
+    (Tile draw (Grid tile g cols (+ rows 1) %look) screen row 0)))
 
 ; --- the bottom row ----------------------------------------------------------------
 
 (def %keys
-  (list (pair "F1" "Help  ") (pair "F3" "Search") (pair "F4" "Filter") (pair "F5" "Tree  ")
-        (pair "F6" "SortBy") (pair "F7" "Nice -") (pair "F8" "Nice +") (pair "F9" "Kill  ") (pair "F10" "Quit  ")))
+  (list (list "F1" "Help  ") (list "F3" "Search") (list "F4" "Filter") (list "F5" "Tree  ")
+        (list "F6" "SortBy") (list "F7" "Nice -") (list "F8" "Nice +") (list "F9" "Kill  ") (list "F10" "Quit  ")))
 
 (def %bar-row!
   (fn (_ st screen row cols)
@@ -287,8 +274,7 @@
         (%runs! screen row 0 (list (pair "Search: " %KEY-LABEL) (pair (state-input st) %PLAIN))))
       ((eq? mode (lit filter))
         (%runs! screen row 0 (list (pair "Filter: " %KEY-LABEL) (pair (state-input st) %PLAIN))))
-      (#t (do (%runs! screen row 0
-                (List flat-map (fn (_ k) (list (pair (first k) %KEY) (pair (rest k) %KEY-LABEL))) %keys))
+      (#t (do (Tile draw (Bar strip cols %keys %KEY %KEY-LABEL) screen row 0)
               ; a filter kept shows on the right
               (unless (Str8 empty? (state-filter st))
                 (let ((t (Str8 append " FILTER: " (state-filter st) " ")))
@@ -349,8 +335,7 @@
       (let ((h (%header! st screen cols)))
         (def page (- (- rows h) 2))
         (state-page! st page)
-        (%titles! st screen h cols)
-        (%table! st screen (+ h 1) page cols)
+        (%table! st screen h page cols)
         (when (eq? (state-mode st) (lit kill)) (%kill-list! st screen (+ h 1) page))
         (%bar-row! st screen (- rows 1) cols)))
     (Screen cursor screen (- rows 1) (if (if (eq? (state-mode st) (lit search)) #t (eq? (state-mode st) (lit filter)))

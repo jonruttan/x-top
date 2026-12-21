@@ -2,12 +2,13 @@
 
 (name "top")
 
-; Self-contained: this bundle depends on nothing but the platform.
-;
 ; Helium, plus exactly the libraries this bundle imports and nothing
 ; ambient: the machine's records (Host), the terminal and the screen.
 (dialect he)
 
 (requires-release "v0.71.0")
+
+; The bars, the table and the key strip are tui's widgets.
+(requires-bundle "tui" "v0.3.0" "jonruttan/x-lib-tui")
 
 (entry run)
