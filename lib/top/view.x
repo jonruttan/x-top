@@ -21,8 +21,8 @@
 ; The kill list takes the table's left side while it is open, and the
 ; help the whole screen.
 ;
-; The bars are tui's Meter gauges, the table a plain Grid and the keys a
-; Bar strip, each drawn as a tile.
+; The bars are tui's Meter gauges, the table a plain Grid, the keys a
+; Bar strip and the kill list a Menu, each drawn as a tile.
 
 (module top/view)
 
@@ -32,6 +32,7 @@
 (import tui/meter Meter)
 (import tui/grid Grid)
 (import tui/bar Bar)
+(import tui/menu Menu)
 (import tui/look Look)
 (import top/format fmt-right fmt-left fmt-cut fmt-percent fmt-size fmt-meter-size fmt-time fmt-uptime fmt-hundredths)
 (import top/model sample-at sample-cpu sample-cpus sample-memory sample-load sample-tasks sample-boot
@@ -282,22 +283,18 @@
 
 ; --- the kill list and the help ----------------------------------------------------
 
+; The kill list: its title, then the signals as a Menu under it, the chosen
+; one in the table's selected style, scrolled to keep it in view.
 (def %kill-list!
   (fn (_ st screen from rows)
     (def w 16)
     (screen-fill! screen from 0 w %TITLE)
     (screen-put! screen from 0 "Send signal:" %TITLE)
-    (def sigs (state-signals st))
-    (def at (state-signal-at st))
-    (def top (if (< at (- rows 1)) 0 (+ (- at rows) 2)))
-    (def go
-      (fn (self l i)
-        (when (if (< i (- rows 1)) (not (null? l)) #f)
-          (let ((k (+ top i)) (s (first l)))
-            (def text (fmt-left w (Str8 append (fmt-right 3 (Str8 str (rest s))) " " (first s))))
-            (screen-put! screen (+ from (+ i 1)) 0 text (if (= k at) %SELECTED %PLAIN))
-            (self (rest l) (+ i 1))))))
-    (go (List drop top sigs) 0)))
+    (def m (Menu make (List map (fn (_ s) (list (Str8 append (fmt-right 3 (Str8 str (rest s))) " " (first s)) (rest s)))
+                                (state-signals st))
+                      0))
+    (Menu go! m (state-signal-at st) (- rows 1))
+    (Tile draw (Menu tile m w (- rows 1) %look) screen (+ from 1) 0)))
 
 (def help-lines
   (list "x-top -- an interactive process viewer on x-lang"

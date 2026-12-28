@@ -10,7 +10,7 @@
 
 ; The bars, the table and the key strip are tui's widgets; tui requires
 ; editor.
-(requires-bundle "tui" "v0.3.0" "jonruttan/x-lib-tui")
+(requires-bundle "tui" "v0.4.0" "jonruttan/x-lib-tui")
 (requires-bundle "editor" "v0.3.0" "jonruttan/x-lib-editor")
 
 (entry run)
