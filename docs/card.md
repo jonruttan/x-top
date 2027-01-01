@@ -42,6 +42,8 @@ x -l top -- -D -s nosuch > /dev/null 2>&1; echo $? -> 2
 | `F8` `[`               | nice up: a lower priority                        |
 | `F9` `k`               | send a signal, TERM chosen first                 |
 | `u`                    | only the selected process's user; again for all  |
+| `Space`                | tag the process, or untag it, and move down      |
+| `U`                    | untag all; `F7` `F8` `F9` act on the tagged      |
 | `K`                    | show kernel threads                              |
 | `F10` `q` `^C`         | quit                                             |
 
@@ -70,7 +72,8 @@ x -l top -- -D -s nosuch > /dev/null 2>&1; echo $? -> 2
 | a row is a process                          | a thread, too                 |
 | the filter matches the process's name       | its command line              |
 | `u` takes the selected process's user       | offers a list                 |
-| no setup screen, tagging or mouse           | F2, Space, the mouse          |
+| no setup screen or mouse                    | F2, the mouse                 |
+| a process is tagged alone                   | `c`: with its children        |
 | the tree's branches do not collapse         | `+` and `-`                   |
 
 ## More

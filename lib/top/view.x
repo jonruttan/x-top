@@ -16,8 +16,9 @@
 ; blue and cache yellow, used being what is in neither nor free.
 ;
 ; Under the header, the column titles, the sort column's marked, then a
-; row a process, the selected one in reverse colours; the last row lists
-; the function keys, or the text being typed for a search or a filter.
+; row a process, the selected one in reverse colours and the tagged ones
+; yellow; the last row lists the function keys, or the text being typed for
+; a search or a filter.
 ; The kill list takes the table's left side while it is open, and the
 ; help the whole screen.
 ;
@@ -39,7 +40,8 @@
   row-pid row-user row-pri row-nice row-virt row-res row-state row-cpu row-mem row-time row-threads row-kernel?)
 (import top/state columns column-name column-title column-width column-right? state-shown state-top state-at
   state-sort state-mode state-input state-message state-cur state-prev state-page! state-command state-signals
-  state-signal-at state-tree? state-filter state-user state-user-name state-rows state-kernel?)
+  state-signal-at state-tree? state-filter state-user state-user-name state-rows state-kernel? state-tagged?
+  state-targets)
 
 ; --- styles ------------------------------------------------------------------------
 
@@ -62,6 +64,7 @@
 (def %RUNNING (%style (list (lit bold)) 2 ()))
 (def %WAITING (%style (list (lit bold)) 1 ()))
 (def %TREE (%style () 6 ()))
+(def %TAGGED (%style (list (lit bold)) 3 ()))   ; a tagged row, htop's yellow
 
 ; --- meters ------------------------------------------------------------------------
 
@@ -232,21 +235,24 @@
     columns))
 
 ; A shown (ROW . PREFIX)'s cells: the tree prefix cyan before the command,
-; a running state bold green and a waiting one bold red.
+; a running state bold green and a waiting one bold red; all of a tagged
+; one yellow.
 (def %cells
   (fn (_ st e)
     (def r (first e))
+    (def tagged (state-tagged? st r))
+    (def in (fn (_ style) (if tagged %TAGGED style)))
     (List map
       (fn (_ c)
         (match
           ((= (column-width c) 0)
             (List filter (fn (_ run) (not (Str8 empty? (first run))))
-              (list (list (rest e) %TREE) (list (state-command st r) %PLAIN))))
+              (list (list (rest e) (in %TREE)) (list (state-command st r) (in %PLAIN)))))
           ((eq? (column-name c) (lit state))
             (list (list (%cell c r)
-                        (match ((not (str? (row-state r))) %PLAIN) ((str=? (row-state r) "R") %RUNNING)
+                        (match (tagged %TAGGED) ((not (str? (row-state r))) %PLAIN) ((str=? (row-state r) "R") %RUNNING)
                                ((str=? (row-state r) "D") %WAITING) (#t %PLAIN)))))
-          (#t (%cell c r))))
+          (#t (list (list (%cell c r) (in %PLAIN))))))
       columns)))
 
 ; The titles at ROW, then ROWS rows from the first shown, the selected one
@@ -283,13 +289,19 @@
 
 ; --- the kill list and the help ----------------------------------------------------
 
-; The kill list: its title, then the signals as a Menu under it, the chosen
-; one in the table's selected style, scrolled to keep it in view.
+; The kill list: its title, which counts the processes when they are tagged
+; ones, then the signals as a Menu under it, the chosen one in the table's
+; selected style, scrolled to keep it in view.
 (def %kill-list!
   (fn (_ st screen from rows)
     (def w 16)
     (screen-fill! screen from 0 w %TITLE)
-    (screen-put! screen from 0 "Send signal:" %TITLE)
+    (def targets (state-targets st))
+    (screen-put! screen from 0
+      (if (not (null? (List find (fn (_ r) (state-tagged? st r)) targets)))
+        (Str8 append "To " (Str8 str (List length targets)) " tagged:")
+        "Send signal:")
+      %TITLE)
     (def m (Menu make (List map (fn (_ s) (list (Str8 append (fmt-right 3 (Str8 str (rest s))) " " (first s)) (rest s)))
                                 (state-signals st))
                       0))
@@ -311,6 +323,7 @@
         " P M T N: sort by CPU%, MEM%, TIME+, PID"
         " F7 ]: nice - (higher priority)          F8 [: nice + (lower)"
         " F9 k: send a signal         u: only the selected process's user, again all"
+        " Space: tag, and move down   U: untag all   F7 F8 F9 act on the tagged"
         " K: show kernel threads"
         ""
         "Press any key to return."))

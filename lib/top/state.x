@@ -18,9 +18,11 @@
 ; tree; K shows kernel threads; u shows only the selected process's user
 ; and again everyone's; F3 or / searches the commands and F3 again finds
 ; the next, F4 or \ keeps only the rows whose command holds the text,
-; Enter keeping it and Escape dropping it; F9 or k sends a signal from a
-; list, TERM first chosen; F7 or ] and F8 or [ lower and raise the nice
-; value; F1, h or ? is the help; F10, q and ^C quit.
+; Enter keeping it and Escape dropping it; Space tags the selected process
+; or untags it and moves down, and U untags them all; F9 or k sends a
+; signal from a list, TERM first chosen, and F7 or ] and F8 or [ lower and
+; raise the nice value, of every tagged process shown or, with none, of the
+; selected one; F1, h or ? is the help; F10, q and ^C quit.
 
 (module top/state)
 
@@ -58,7 +60,9 @@
 (def %NICE-FN 25)
 (def %SIGNALS 26)   ; ((NAME . NUMBER) ...), the kill list
 (def %SEARCH 27)    ; the last text searched for
-(def %SLOTS 28)
+(def %TAGS 28)      ; ((pid . start) ...), the tagged processes
+(def %TARGETS 29)   ; the rows the open kill list sends to
+(def %SLOTS 30)
 
 ; Two numbers, either of which may be nil, the same.
 (def %same? (fn (_ a b) (if (null? a) (null? b) (if (null? b) #f (= a b)))))
@@ -203,8 +207,8 @@
 
 ; The shown rows again from the latest rows: kept, sorted, flat or a tree.
 ; FOLLOW keeps the selection on its process, as after a key that changes
-; the order; without it the selection keeps its line, as htop's does when
-; a new sample moves the processes under it.
+; the order or while the kill list is open; without it the selection keeps
+; its line, as htop's does when a new sample moves the processes under it.
 (def %show!
   (fn (_ st follow)
     (def col (column-named (%ref st %SORT)))
@@ -227,7 +231,8 @@
                       (fn (_ uid) (state-user-name st uid))))
     (%set! st %PREV prev)
     (%set! st %CUR sample)
-    (%show! st #f)))
+    (%untag-ended! st)
+    (%show! st (eq? (%ref st %MODE) (lit kill)))))
 
 ; The line I selected, kept on the table and in sight.
 (def %select!
@@ -244,6 +249,40 @@
   (fn (_ st)
     (def s (%ref st %SHOWN))
     (if (null? s) () (first (List ref (%ref st %AT) s)))))
+
+; --- tags --------------------------------------------------------------------------
+
+; A process is its pid and its start: a pid is given out again once its
+; process has ended.
+(def %same-process? (fn (_ a b) (if (= (row-pid a) (row-pid b)) (%same? (row-start a) (row-start b)) #f)))
+
+(def %tag? (fn (_ tag r) (if (= (first tag) (row-pid r)) (%same? (rest tag) (row-start r)) #f)))
+
+(def state-tagged?
+  (fn (_ st r) (not (null? (List find (fn (_ tag) (%tag? tag r)) (%ref st %TAGS))))))
+
+(def %tag!
+  (fn (_ st r)
+    (%set! st %TAGS
+      (if (state-tagged? st r)
+        (List filter (fn (_ tag) (not (%tag? tag r))) (%ref st %TAGS))
+        (pair (pair (row-pid r) (row-start r)) (%ref st %TAGS))))))
+
+; The tags of processes that have ended are dropped.
+(def %untag-ended!
+  (fn (_ st)
+    (%set! st %TAGS
+      (List filter (fn (_ tag) (not (null? (List find (fn (_ r) (%tag? tag r)) (%ref st %ROWS))))) (%ref st %TAGS)))))
+
+; The rows a key acts on: the tagged ones shown, or the selected one when
+; none is.  A tagged row the filter hides keeps its tag and is left alone.
+(def %targets
+  (fn (_ st)
+    (def tagged (List filter (fn (_ r) (state-tagged? st r)) (List map first (%ref st %SHOWN))))
+    (def r (state-selected st))
+    (if (not (null? tagged)) tagged (if (null? r) () (list r)))))
+
+(def state-targets (fn (_ st) (%ref st %TARGETS)))
 
 ; --- keys --------------------------------------------------------------------------
 
@@ -274,14 +313,34 @@
           (%set! st %MESSAGE (Str8 append "No process holds " text)))))
     (unless (Str8 empty? text) (go 0))))
 
-(def %error (fn (_ st r) (when (str? r) (%set! st %MESSAGE r))))
+; ASK called on each of ROWS, answering 0 or an error's text: the first
+; error shown, with how many of them there were when ROWS are several.
+(def %each!
+  (fn (_ st rows ask)
+    (def failed (List filter (fn (_ a) (str? a)) (List map ask rows)))
+    (def n (List length rows))
+    (unless (null? failed)
+      (%set! st %MESSAGE
+        (if (= n 1) (first failed)
+          (Str8 append (Str8 str (List length failed)) " of " (Str8 str n) " failed: " (first failed)))))))
 
+; Each target's nice value moved by BY from its own.
 (def %nice!
   (fn (_ st by)
-    (def r (state-selected st))
-    (unless (null? r)
-      (let ((v (+ (if (null? (row-nice r)) 0 (row-nice r)) by)))
-        (%error st ((%ref st %NICE-FN) (row-pid r) (match ((< v -20) -20) ((> v 19) 19) (#t v))))))))
+    (%each! st (%targets st)
+      (fn (_ r)
+        (def v (+ (if (null? (row-nice r)) 0 (row-nice r)) by))
+        ((%ref st %NICE-FN) (row-pid r) (match ((< v -20) -20) ((> v 19) 19) (#t v)))))))
+
+; SIG sent to the processes the kill list was opened on, but for those
+; that have ended since.
+(def %signal!
+  (fn (_ st sig)
+    (%each! st (%ref st %TARGETS)
+      (fn (_ r)
+        (if (null? (List find (fn (_ now) (%same-process? now r)) (%ref st %ROWS)))
+          (Str8 append "Process " (Str8 str (row-pid r)) " has ended")
+          ((%ref st %SIGNAL-FN) (row-pid r) sig))))))
 
 (def %main-key!
   (fn (_ st key)
@@ -310,9 +369,15 @@
             (state-show! st)))
       ((if (eq? key (lit f3)) #t (%is? key "/")) (do (%set! st %MODE (lit search)) (%set! st %INPUT "")))
       ((if (eq? key (lit f4)) #t (%is? key "\\")) (do (%set! st %MODE (lit filter)) (%set! st %INPUT (%ref st %FILTER))))
+      ((%is? key " ")
+        (unless (null? (state-selected st))
+          (%tag! st (state-selected st))
+          (%select! st (+ at 1))))
+      ((%is? key "U") (%set! st %TAGS ()))
       ((if (eq? key (lit f9)) #t (%is? key "k"))
         (unless (null? (state-selected st))
           (%set! st %MODE (lit kill))
+          (%set! st %TARGETS (%targets st))
           (%set! st %SIGNAL (let ((i (List find-index (fn (_ s) (str=? (first s) "TERM")) (%ref st %SIGNALS)))) (if (null? i) 0 i)))))
       ((if (eq? key (lit f7)) #t (%is? key "]")) (%nice! st -1))
       ((if (eq? key (lit f8)) #t (%is? key "[")) (%nice! st 1))
@@ -349,9 +414,7 @@
       ((eq? key (lit up)) (%set! st %SIGNAL (if (> i 0) (- i 1) 0)))
       ((eq? key (lit down)) (%set! st %SIGNAL (if (< (+ i 1) n) (+ i 1) i)))
       ((eq? key (lit enter))
-        (do (let ((r (state-selected st)))
-              (unless (null? r)
-                (%error st ((%ref st %SIGNAL-FN) (row-pid r) (rest (List ref i (%ref st %SIGNALS)))))))
+        (do (%signal! st (rest (List ref i (%ref st %SIGNALS))))
             (%set! st %MODE (lit main))))
       ((if (eq? key (lit escape)) #t (if (eq? key (lit abort)) #t (if (eq? key (lit f10)) #t (%is? key "q"))))
         (%set! st %MODE (lit main)))
@@ -372,4 +435,4 @@
   state-make state-sample! state-show! state-key! state-page! state-quit! state-selected state-command state-user-name
   state-sort state-down? state-tree? state-mode state-input state-quit? state-message state-delay state-shown
   state-top state-at state-filter state-user state-kernel? state-rows state-prev state-cur state-signals
-  state-signal-at state-search)
+  state-signal-at state-search state-tagged? state-targets)

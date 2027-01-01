@@ -64,6 +64,23 @@
         (spec-proc 41 40 501 "R" "vi" 0 33554432 16777216 3500000000 300 2)
         (spec-proc 50 1 0 "D" "daemon" -5 1073741824 268435456 60250000000 150 8)))
 
+; A second later still: the daemon has overtaken the editor.
+(def spec-procs-3
+  (List map
+    (fn (_ p)
+      (match
+        ((= (Assoc get (lit pid) p) 41) (spec-proc 41 40 501 "R" "vi" 0 33554432 16777216 3600000000 300 2))
+        ((= (Assoc get (lit pid) p) 50) (spec-proc 50 1 0 "S" "daemon" -5 1073741824 268435456 61150000000 150 8))
+        (#t p)))
+    spec-procs-2))
+
+; PROCS less the process PID.
+(def spec-without (fn (_ pid procs) (List filter (fn (_ p) (not (= (Assoc get (lit pid) p) pid))) procs)))
+
+; The editor ended, and its pid given to a process started since.
+(def spec-procs-reused
+  (pair (spec-proc 41 1 0 "S" "cron" 0 4194304 1048576 0 900 1) (spec-without 41 spec-procs-3)))
+
 (def spec-cpus-1 (list (spec-cpu 100 0 100 800) (spec-cpu 0 0 0 1000)))
 (def spec-cpus-2 (list (spec-cpu 400 100 200 1300) (spec-cpu 0 0 0 2000)))
 
@@ -85,6 +102,10 @@
 
 ; The pids shown, in order.
 (def spec-pids (fn (_ st) (List map (fn (_ e) (row-pid (first e))) (state-shown st))))
+
+; The pids tagged, in the order shown.
+(def spec-tagged
+  (fn (_ st) (List map row-pid (List filter (fn (_ r) (state-tagged? st r)) (List map first (state-shown st))))))
 
 ; ST drawn on a screen ROWS by COLS.
 (def spec-screen

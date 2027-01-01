@@ -17,7 +17,7 @@
   state-make state-sample! state-show! state-key! state-page! state-quit! state-selected state-command state-user-name
   state-sort state-down? state-tree? state-mode state-input state-quit? state-message state-delay state-shown
   state-top state-at state-filter state-user state-kernel? state-rows state-prev state-cur state-signals
-  state-signal-at state-search)
+  state-signal-at state-search state-tagged? state-targets)
 (import top/view view-draw! view-text help-lines)
 (import top/app app-run)
 (import top/cli top-main top-options top-settings top-state top-version)
