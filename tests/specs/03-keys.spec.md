@@ -108,6 +108,36 @@ writes down what it is asked.
 ---
     (('kill 3) (('signal 41 9)) 'main)
 
+### the signal goes to the process chosen when the list opened, wherever a new sample moves it
+
+```top
+(def keys-st (spec-state ()))
+(state-key! keys-st 'f9)
+(state-sample! keys-st (spec-sample 2 spec-procs-3 spec-cpus-2))
+(def keys-a (list (spec-pids keys-st) (row-pid (state-selected keys-st))))
+(state-key! keys-st 'enter)
+(write (list keys-a spec-asked))
+```
+---
+    (((50 41 1 40) 41) (('signal 41 15)))
+
+### a process that ended while the list was open is sent nothing, its pid taken by another or not
+
+```top
+(def keys-st (spec-state ()))
+(state-key! keys-st 'f9)
+(state-sample! keys-st (spec-sample 2 (spec-without 41 spec-procs-3) spec-cpus-2))
+(state-key! keys-st 'enter)
+(def keys-a (list spec-asked (state-message keys-st)))
+(def keys-st (spec-state ()))
+(state-key! keys-st 'f9)
+(state-sample! keys-st (spec-sample 2 spec-procs-reused spec-cpus-2))
+(state-key! keys-st 'enter)
+(write (list keys-a spec-asked (state-message keys-st)))
+```
+---
+    ((() "Process 41 has ended") () "Process 41 has ended")
+
 ### Escape closes the list and sends nothing
 
 ```top
@@ -129,6 +159,94 @@ writes down what it is asked.
 ```
 ---
     ((('nice 41 -1) ('nice 41 1)) "setpriority: cannot renice 41")
+
+## tagging
+
+### Space tags the selected process and moves down; the signal goes to the tagged, not the selected
+
+```top
+(def keys-st (spec-state ()))
+(state-key! keys-st " ")
+(state-key! keys-st " ")
+(def keys-a (row-pid (state-selected keys-st)))
+(state-key! keys-st 'f9)
+(state-key! keys-st 'enter)
+(write (list keys-a spec-asked))
+```
+---
+    (40 (('signal 50 15) ('signal 41 15)))
+
+### Space again untags; U untags all, and the keys act on the selected process again
+
+```top
+(def keys-st (spec-state ()))
+(state-key! keys-st " ")
+(state-key! keys-st 'up)
+(state-key! keys-st " ")
+(def keys-a (spec-tagged keys-st))
+(state-key! keys-st " ")
+(state-key! keys-st " ")
+(def keys-b (spec-tagged keys-st))
+(state-key! keys-st "U")
+(state-key! keys-st 'f8)
+(write (list keys-a keys-b (spec-tagged keys-st) spec-asked))
+```
+---
+    (() (50 40) () (('nice 1 1)))
+
+### the nice value of each tagged process moves from its own; what failed is counted
+
+```top
+(def keys-st (spec-state ()))
+(state-key! keys-st " ")
+(state-key! keys-st " ")
+(state-key! keys-st 'f7)
+(write (list spec-asked (state-message keys-st)))
+```
+---
+    ((('nice 50 -6) ('nice 41 -1)) "2 of 2 failed: setpriority: cannot renice 41")
+
+### a tagged process the filter hides is left alone, and keeps its tag
+
+```top
+(def keys-st (spec-state ()))
+(state-key! keys-st " ")
+(state-key! keys-st " ")
+(state-key! keys-st "\\")
+(state-key! keys-st "v")
+(state-key! keys-st 'enter)
+(state-key! keys-st 'f8)
+(state-key! keys-st "\\")
+(state-key! keys-st 'escape)
+(write (list spec-asked (spec-tagged keys-st)))
+```
+---
+    ((('nice 41 1)) (41 50))
+
+### a tag follows its process through a sample, and is dropped when it ends
+
+```top
+(def keys-st (spec-state ()))
+(state-key! keys-st " ")
+(state-key! keys-st " ")
+(state-sample! keys-st (spec-sample 2 spec-procs-3 spec-cpus-2))
+(def keys-a (spec-tagged keys-st))
+(state-sample! keys-st (spec-sample 3 spec-procs-reused spec-cpus-2))
+(write (list keys-a (spec-tagged keys-st)))
+```
+---
+    ((50 41) (50))
+
+### a space typed in a search is text
+
+```top
+(def keys-st (spec-state ()))
+(state-key! keys-st "/")
+(state-key! keys-st " ")
+(write (list (state-input keys-st) (spec-tagged keys-st)))
+```
+---
+    (" " ())
 
 ## the rest
 

@@ -34,6 +34,8 @@ It reads the machine through x-lang's `Host` records, so it runs on Linux
     F7 ]   F8 [                 nice - (higher priority), nice + (lower)
     F9 k                        send a signal, TERM first chosen
     u                           only the selected process's user; again for all
+    Space                       tag the process, or untag it, and move down
+    U                           untag every process
     K                           show kernel threads
     F10 q ^C                    quit
 
@@ -47,6 +49,12 @@ size over the machine's memory.  A processor's bar is nice (blue), user
 (green), buffers (blue) and cache (yellow), used being what is in none of them
 nor free.
 
+A tagged process is yellow.  F7, F8 and F9 act on every tagged process shown,
+or on the selected one when none is: one the filter hides keeps its tag and
+is left alone.  A signal goes to the processes that were tagged or selected
+when its list opened, wherever a new sample moves them, and not to one that
+has ended since.
+
 Where x-top differs from htop:
 
 - No SHR column: `Host` reports no shared size for a process yet.
@@ -54,7 +62,8 @@ Where x-top differs from htop:
 - The filter and the search match the process's name, the search also its
   command line.
 - `u` takes the selected process's user rather than offering a list.
-- No setup screen (F2), tagging, mouse or collapsing a branch of the tree.
+- No setup screen (F2), mouse or collapsing a branch of the tree.
+- `c` does not tag a process with its children.
 
 macOS reports another user's memory and CPU time only to root, as for htop.
 
